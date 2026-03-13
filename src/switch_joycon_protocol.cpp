@@ -1,0 +1,431 @@
+#include "switch_joycon_protocol.hpp"
+
+#include <string.h>
+
+namespace {
+
+constexpr uint8_t kControllerTypeProCon = 0x03;
+
+constexpr uint8_t kReportSubcommandReply = 0x21;
+constexpr uint8_t kReportFullState = 0x30;
+constexpr uint8_t kOutputSubcommand = 0x01;
+constexpr uint8_t kOutputRumbleOnly = 0x10;
+constexpr uint8_t kOutputMcu = 0x11;
+
+constexpr uint8_t kSubcmdDeviceInfo = 0x02;
+constexpr uint8_t kSubcmdInputReportMode = 0x03;
+constexpr uint8_t kSubcmdTriggerElapsed = 0x04;
+constexpr uint8_t kSubcmdLowPower = 0x08;
+constexpr uint8_t kSubcmdSpiRead = 0x10;
+constexpr uint8_t kSubcmdMcuConfig = 0x21;
+constexpr uint8_t kSubcmdPlayerLights = 0x30;
+constexpr uint8_t kSubcmdEnableImu = 0x40;
+constexpr uint8_t kSubcmdEnableVibration = 0x48;
+
+constexpr uint8_t kMcuCmdSetMode = 0x21;
+
+constexpr uint16_t kAddressFactorySerial = 0x6000;
+constexpr uint16_t kAddressColor = 0x6050;
+constexpr uint16_t kAddressImuFactory = 0x6020;
+constexpr uint16_t kAddressStickFactory = 0x603d;
+constexpr uint16_t kAddressImuHorizontal = 0x6080;
+constexpr uint16_t kAddressImuVertical = 0x6098;
+constexpr uint16_t kAddressStickUser = 0x8010;
+
+#pragma pack(push, 1)
+struct controller_state_t {
+    uint8_t power : 1;
+    uint8_t category : 3;
+    uint8_t battery : 4;
+};
+
+struct input_report_t {
+    uint8_t id;
+    uint8_t timer;
+    controller_state_t state;
+    uint8_t buttons[3];
+    switch_stick_t left_stick;
+    switch_stick_t right_stick;
+    uint8_t vib_ack;
+    uint8_t payload[36];
+};
+
+struct output_subcmd_10_t {
+    uint8_t subcmd_id;
+    uint32_t address;
+    uint8_t length;
+};
+
+struct output_subcmd_21_t {
+    uint8_t subcmd_id;
+    uint8_t mcu_cmd;
+};
+
+struct output_subcmd_30_t {
+    uint8_t subcmd_id;
+    uint8_t player : 4;
+    uint8_t flash : 4;
+};
+
+struct output_subcmd_48_t {
+    uint8_t subcmd_id;
+    uint8_t enable;
+};
+
+struct output_report_t {
+    uint8_t id;
+    uint8_t timer;
+    uint8_t rumble[8];
+    union {
+        struct {
+            uint8_t subcmd_id;
+            uint8_t raw[53];
+        } generic;
+        output_subcmd_10_t spi_read;
+        output_subcmd_21_t mcu_config;
+        output_subcmd_30_t player_lights;
+        output_subcmd_48_t vibration;
+    };
+};
+#pragma pack(pop)
+
+uint8_t kReplyDeviceInfo[] = {
+    0x21, 0x01, 0x40,
+    0x84, 0x00, 0x12, 0x00, 0x08, 0x80, 0x00, 0x08, 0x80,
+    0x00, 0x82, 0x02,
+    0x03, 0x48,
+    0x03,
+    0x02,
+    0xD8, 0xA0, 0x1D, 0x40, 0x15, 0x66,
+    0x03,
+    0x01,
+    0x00, 0x00
+};
+
+uint8_t kReplyInputReportMode[] = {
+    0x21, 0x05, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x80, 0x03,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+uint8_t kReplyTriggerElapsed[] = {
+    0x21, 0x06, 0x8E,
+    0x00, 0x00, 0x00, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x83, 0x04,
+    0x00, 0x6a, 0x01, 0xbb, 0x01, 0x93, 0x01, 0x95, 0x01, 0x00
+};
+
+uint8_t kReplyLowPower[] = {
+    0x21, 0x02, 0x8E,
+    0x00, 0x00, 0x00, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x80, 0x08,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+uint8_t kReplyEnableVibration[] = {
+    0x21, 0x04, 0x8E,
+    0x00, 0x00, 0x00, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x80, 0x48,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+uint8_t kReplyEnableImu[] = {
+    0x21, 0x04, 0x8E,
+    0x00, 0x00, 0x00, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x80, 0x40,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+uint8_t kReplyPlayerLights[] = {
+    0x21, 0x04, 0x8E,
+    0x00, 0x00, 0x00, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x80, 0x30,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+uint8_t kReplyMcuConfig[] = {
+    0x21, 0x03, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x80, 0x21,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00
+};
+
+uint8_t kReplySpiColor[] = {
+    0x21, 0x04, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x90, 0x10,
+    0x50, 0x60, 0x00, 0x00,
+    0x10, 0x32, 0x31, 0x32, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+};
+
+uint8_t kReplySpiFactorySerial[] = {
+    0x21, 0x03, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x90, 0x10,
+    0x00, 0x60, 0x00, 0x00,
+    0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00
+};
+
+uint8_t kReplySpiImuFactory[] = {
+    0x21, 0x04, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x90, 0x10,
+    0x20, 0x60, 0x00, 0x00,
+    0x18, 0x00, 0x00
+};
+
+uint8_t kReplySpiStickFactory[] = {
+    0x21, 0x05, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x90, 0x10,
+    0x3D, 0x60, 0x00, 0x00,
+    0x13,
+    0xF0, 0x07, 0x7f, 0xF0, 0x07, 0x7f,
+    0xF0, 0x07, 0x7f, 0xF0, 0x07, 0x7f,
+    0xF0, 0x07, 0x7f, 0xF0, 0x07, 0x7f,
+    0xF0, 0x07, 0x7f, 0xF0, 0x07, 0x7f,
+    0x0f, 0x0f, 0x00
+};
+
+uint8_t kReplySpiImuHorizontal[] = {
+    0x21, 0x04, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x90, 0x10,
+    0x80, 0x60, 0x00, 0x00,
+    0x18, 0x5e, 0x01, 0x00, 0x00, 0xf1, 0x0f, 0x19, 0xd0, 0x4c,
+    0xae, 0x40, 0xe1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00
+};
+
+uint8_t kReplySpiImuVertical[] = {
+    0x21, 0x04, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x90, 0x10,
+    0x98, 0x60, 0x00, 0x00,
+    0x12, 0x19, 0xd0, 0x4c, 0xae, 0x40, 0xe1, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+    0x00
+};
+
+uint8_t kReplySpiStickUser[] = {
+    0x21, 0x04, 0x8E,
+    0x84, 0x00, 0x12, 0x01, 0x18, 0x80, 0x01, 0x18, 0x80,
+    0x80, 0x90, 0x10,
+    0x10, 0x80, 0x00, 0x00,
+    0x18, 0x00, 0x00
+};
+
+uint8_t *spi_reply_for_address(uint16_t address)
+{
+    switch (address) {
+    case kAddressFactorySerial:
+        return kReplySpiFactorySerial;
+    case kAddressImuFactory:
+        return kReplySpiImuFactory;
+    case kAddressStickFactory:
+        return kReplySpiStickFactory;
+    case kAddressColor:
+        return kReplySpiColor;
+    case kAddressImuHorizontal:
+        return kReplySpiImuHorizontal;
+    case kAddressImuVertical:
+        return kReplySpiImuVertical;
+    case kAddressStickUser:
+        return kReplySpiStickUser;
+    default:
+        return nullptr;
+    }
+}
+
+uint16_t spi_reply_length(uint16_t address)
+{
+    switch (address) {
+    case kAddressFactorySerial:
+        return sizeof(kReplySpiFactorySerial);
+    case kAddressImuFactory:
+        return sizeof(kReplySpiImuFactory);
+    case kAddressStickFactory:
+        return sizeof(kReplySpiStickFactory);
+    case kAddressColor:
+        return sizeof(kReplySpiColor);
+    case kAddressImuHorizontal:
+        return sizeof(kReplySpiImuHorizontal);
+    case kAddressImuVertical:
+        return sizeof(kReplySpiImuVertical);
+    case kAddressStickUser:
+        return sizeof(kReplySpiStickUser);
+    default:
+        return 0;
+    }
+}
+
+void pack_buttons(const switch_button_t &buttons, uint8_t packed[3])
+{
+    packed[0] =
+        (buttons.y ? 1u << 0 : 0) |
+        (buttons.x ? 1u << 1 : 0) |
+        (buttons.b ? 1u << 2 : 0) |
+        (buttons.a ? 1u << 3 : 0) |
+        (buttons.rsr ? 1u << 4 : 0) |
+        (buttons.rsl ? 1u << 5 : 0) |
+        (buttons.r ? 1u << 6 : 0) |
+        (buttons.zr ? 1u << 7 : 0);
+    packed[1] =
+        (buttons.minus ? 1u << 0 : 0) |
+        (buttons.plus ? 1u << 1 : 0) |
+        (buttons.rs ? 1u << 2 : 0) |
+        (buttons.ls ? 1u << 3 : 0) |
+        (buttons.home ? 1u << 4 : 0) |
+        (buttons.capture ? 1u << 5 : 0) |
+        (buttons.unused0 ? 1u << 6 : 0) |
+        (buttons.charging_grip ? 1u << 7 : 0);
+    packed[2] =
+        (buttons.dpad_down ? 1u << 0 : 0) |
+        (buttons.dpad_up ? 1u << 1 : 0) |
+        (buttons.dpad_right ? 1u << 2 : 0) |
+        (buttons.dpad_left ? 1u << 3 : 0) |
+        (buttons.lsr ? 1u << 4 : 0) |
+        (buttons.lsl ? 1u << 5 : 0) |
+        (buttons.l ? 1u << 6 : 0) |
+        (buttons.zl ? 1u << 7 : 0);
+}
+
+}  // namespace
+
+const uint8_t kSwitchProDescriptor[] = {
+    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x06, 0x01, 0xff, 0x85, 0x21, 0x09, 0x21,
+    0x75, 0x08, 0x95, 0x30, 0x81, 0x02, 0x85, 0x30, 0x09, 0x30, 0x75, 0x08, 0x95,
+    0x30, 0x81, 0x02, 0x85, 0x31, 0x09, 0x31, 0x75, 0x08, 0x96, 0x69, 0x01, 0x81,
+    0x02, 0x85, 0x32, 0x09, 0x32, 0x75, 0x08, 0x96, 0x69, 0x01, 0x81, 0x02, 0x85,
+    0x33, 0x09, 0x33, 0x75, 0x08, 0x96, 0x69, 0x01, 0x81, 0x02, 0x85, 0x3f, 0x05,
+    0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x10,
+    0x81, 0x02, 0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95,
+    0x01, 0x81, 0x42, 0x05, 0x09, 0x75, 0x04, 0x95, 0x01, 0x81, 0x01, 0x05, 0x01,
+    0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34, 0x16, 0x00, 0x00, 0x27, 0xff,
+    0xff, 0x00, 0x00, 0x75, 0x10, 0x95, 0x04, 0x81, 0x02, 0x06, 0x01, 0xff, 0x85,
+    0x01, 0x09, 0x01, 0x75, 0x08, 0x95, 0x30, 0x91, 0x02, 0x85, 0x10, 0x09, 0x10,
+    0x75, 0x08, 0x95, 0x30, 0x91, 0x02, 0x85, 0x11, 0x09, 0x11, 0x75, 0x08, 0x95,
+    0x30, 0x91, 0x02, 0x85, 0x12, 0x09, 0x12, 0x75, 0x08, 0x95, 0x30, 0x91, 0x02,
+    0xc0
+};
+
+const uint16_t kSwitchProDescriptorLength = sizeof(kSwitchProDescriptor);
+
+SwitchJoyconProtocol::SwitchJoyconProtocol(switch_report_sender_t sender)
+    : m_sender(sender), m_timer(0), m_paired(false), m_player_leds(0) {}
+
+void SwitchJoyconProtocol::set_bt_address(const uint8_t *address)
+{
+    for (int i = 0; i < 6; i++) {
+        kReplyDeviceInfo[19 + i] = address[i];
+    }
+}
+
+void SwitchJoyconProtocol::handle_interrupt_data(uint8_t report_id, uint16_t len, uint8_t *data)
+{
+    uint8_t packet[64] = {0};
+    packet[0] = report_id;
+    if (len > sizeof(packet) - 1) {
+        len = sizeof(packet) - 1;
+    }
+    memcpy(packet + 1, data, len);
+
+    const output_report_t *report = reinterpret_cast<const output_report_t *>(packet);
+    switch (report->id) {
+    case kOutputSubcommand:
+        parse_subcommand(packet);
+        break;
+    case kOutputRumbleOnly:
+    case kOutputMcu:
+    default:
+        break;
+    }
+}
+
+void SwitchJoyconProtocol::send_buttons(const switch_button_t &buttons, const switch_stick_t &left_stick, const switch_stick_t &right_stick)
+{
+    input_report_t report{};
+    report.id = kReportFullState;
+    report.timer = 0;
+    report.state.power = 0;
+    report.state.category = 0;
+    report.state.battery = 8;
+    pack_buttons(buttons, report.buttons);
+    report.left_stick = left_stick;
+    report.right_stick = right_stick;
+    report.vib_ack = 0x08;
+    send_packet(13, reinterpret_cast<uint8_t *>(&report));
+}
+
+bool SwitchJoyconProtocol::paired() const
+{
+    return m_paired;
+}
+
+switch_stick_t SwitchJoyconProtocol::centered_stick()
+{
+    switch_stick_t stick{};
+    stick.raw[0] = 0x00;
+    stick.raw[1] = 0x08;
+    stick.raw[2] = 0x80;
+    return stick;
+}
+
+void SwitchJoyconProtocol::parse_subcommand(const uint8_t *packet)
+{
+    const output_report_t *report = reinterpret_cast<const output_report_t *>(packet);
+    switch (report->generic.subcmd_id) {
+    case kSubcmdDeviceInfo:
+        send_packet(sizeof(kReplyDeviceInfo), kReplyDeviceInfo);
+        break;
+    case kSubcmdInputReportMode:
+        send_packet(sizeof(kReplyInputReportMode), kReplyInputReportMode);
+        break;
+    case kSubcmdTriggerElapsed:
+        send_packet(sizeof(kReplyTriggerElapsed), kReplyTriggerElapsed);
+        break;
+    case kSubcmdLowPower:
+        send_packet(sizeof(kReplyLowPower), kReplyLowPower);
+        break;
+    case kSubcmdPlayerLights:
+        m_player_leds = report->player_lights.player;
+        m_paired = true;
+        send_packet(sizeof(kReplyPlayerLights), kReplyPlayerLights);
+        break;
+    case kSubcmdEnableImu:
+        send_packet(sizeof(kReplyEnableImu), kReplyEnableImu);
+        break;
+    case kSubcmdEnableVibration:
+        if (report->vibration.enable == 1) {
+            send_packet(sizeof(kReplyEnableVibration), kReplyEnableVibration);
+        }
+        break;
+    case kSubcmdMcuConfig:
+        if (report->mcu_config.mcu_cmd == kMcuCmdSetMode) {
+            m_paired = true;
+            send_packet(sizeof(kReplyMcuConfig), kReplyMcuConfig);
+        }
+        break;
+    case kSubcmdSpiRead: {
+        uint16_t address = static_cast<uint16_t>(report->spi_read.address & 0xffff);
+        uint8_t *reply = spi_reply_for_address(address);
+        uint16_t reply_len = spi_reply_length(address);
+        if (reply != nullptr && reply_len > 0) {
+            send_packet(reply_len, reply);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void SwitchJoyconProtocol::send_packet(uint16_t len, uint8_t *data)
+{
+    data[1] = m_timer++;
+    m_sender(len, data);
+}
