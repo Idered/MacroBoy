@@ -146,6 +146,39 @@ macroboy://tap?key=A
 
 The custom protocol is registered in packaged builds of the desktop app.
 
+## Releases
+
+This repo includes a GitHub Actions workflow at [.github/workflows/release-desktop.yml](/Users/kasper/Documents/PlatformIO/Projects/switch-2-controller/.github/workflows/release-desktop.yml) that builds and publishes desktop releases for:
+
+- macOS
+- Windows
+
+Release flow:
+
+1. Bump the version in [desktop/package.json](/Users/kasper/Documents/PlatformIO/Projects/switch-2-controller/desktop/package.json).
+2. Create and push a matching git tag in the form `v<version>`, for example `v0.1.0`.
+3. GitHub Actions creates the GitHub Release, builds both installers, and uploads them to that release.
+
+The workflow fails fast if the pushed tag does not match `desktop/package.json`.
+
+### Release Secrets
+
+GitHub upload uses the built-in `GITHUB_TOKEN`.
+
+For production signing, configure these repository secrets:
+
+- macOS signing and notarization:
+  - `CSC_LINK`
+  - `CSC_KEY_PASSWORD`
+  - `APPLE_ID`
+  - `APPLE_APP_SPECIFIC_PASSWORD`
+  - `APPLE_TEAM_ID`
+- Windows signing:
+  - `WIN_CSC_LINK`
+  - `WIN_CSC_KEY_PASSWORD`
+
+If signing secrets are missing, the workflow can still publish unsigned installers. For real end-user distribution, signed binaries are strongly recommended.
+
 ## Macro Storage
 
 The desktop app stores:

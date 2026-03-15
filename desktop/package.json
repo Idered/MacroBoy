@@ -16,8 +16,10 @@
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
-    "build:win": "npm run build && electron-builder --win",
-    "build:mac": "electron-vite build && electron-builder --mac",
+    "build:win": "npm run build && electron-builder --win nsis --x64",
+    "build:mac": "npm run build && electron-builder --mac dmg zip --x64",
+    "release:win": "npm run build && electron-builder --win nsis --x64 --publish always",
+    "release:mac": "npm run build && electron-builder --mac dmg zip --x64 --publish always",
     "build:linux": "electron-vite build && electron-builder --linux"
   },
   "dependencies": {
