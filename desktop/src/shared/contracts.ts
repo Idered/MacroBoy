@@ -21,16 +21,31 @@ export const INPUTS = [
 
 export const STICKS = ['left', 'right'] as const
 export const PLAYBACK_MODES = ['once', 'loop'] as const
+export const TAP_BEHAVIORS = ['always', 'once'] as const
+export const EXTERNAL_TAP_INPUTS = INPUTS
+export const TAP_HOLD_MS = 30
+export const TAP_POST_DELAY_MS = 30
 
 export type ControllerInput = (typeof INPUTS)[number]
 export type ControllerStick = (typeof STICKS)[number]
 export type PlaybackMode = (typeof PLAYBACK_MODES)[number]
+export type TapBehavior = (typeof TAP_BEHAVIORS)[number]
+export type ExternalTapInput = (typeof EXTERNAL_TAP_INPUTS)[number]
+
+interface MacroStepBase {
+  id: string
+  disabled: boolean
+  repeatForMs?: number
+}
 
 export type MacroStep =
-  | { id: string; type: 'press'; input: ControllerInput }
-  | { id: string; type: 'release'; input: ControllerInput }
-  | { id: string; type: 'wait'; durationMs: number }
-  | { id: string; type: 'stick'; stick: ControllerStick; x: number; y: number }
+  | (MacroStepBase & { type: 'press'; inputs: ControllerInput[] })
+  | (MacroStepBase & { type: 'release'; inputs: ControllerInput[] })
+  | (MacroStepBase & { type: 'tap'; input: ControllerInput; behavior: TapBehavior })
+  | (MacroStepBase & { type: 'wait'; durationMs: number })
+  | (MacroStepBase & { type: 'stick'; stick: ControllerStick; x: number; y: number })
+  | (MacroStepBase & { type: 'call'; macroId: string })
+  | (MacroStepBase & { type: 'jump'; macroId: string })
 
 export interface MacroDocument {
   id: string
@@ -69,20 +84,28 @@ export interface LogEntry {
   message: string
 }
 
+export interface AppSettings {
+  logsEnabled: boolean
+  preferredPortPath?: string
+}
+
 export interface AppSnapshot {
   macros: MacroDocument[]
   ports: DevicePort[]
   transport: TransportState
   runner: RunnerState
+  settings: AppSettings
   logs: LogEntry[]
 }
 
+export type WindowPlatform = 'darwin' | 'win32' | 'linux'
+export type WindowControlAction = 'minimize' | 'toggleMaximize' | 'close'
+
 export type FirmwareCommand =
-  | { type: 'hello'; requestId: string }
-  | { type: 'status'; requestId: string }
   | { type: 'ping'; requestId: string }
-  | { type: 'press'; requestId: string; input: ControllerInput }
-  | { type: 'release'; requestId: string; input: ControllerInput }
+  | { type: 'press'; requestId: string; inputs: ControllerInput[] }
+  | { type: 'release'; requestId: string; inputs: ControllerInput[] }
+  | { type: 'tap'; requestId: string; input: ControllerInput }
   | { type: 'setStick'; requestId: string; stick: ControllerStick; x: number; y: number }
   | { type: 'resetState'; requestId: string }
 
@@ -93,13 +116,15 @@ export type FirmwareResponse =
   | { type: 'error'; requestId?: string; command?: string; message: string }
   | { type: 'event'; name: string; connected: boolean; paired: boolean }
 
-export interface ExternalCommand {
-  action: 'run' | 'toggle' | 'stop' | 'status'
-  macroId?: string
-}
+export type ExternalCommand =
+  | { action: 'run'; macroId: string }
+  | { action: 'toggle'; macroId: string }
+  | { action: 'stop' | 'status' }
+  | { action: 'tap'; input: ExternalTapInput }
 
 export interface AppApi {
   getSnapshot(): Promise<AppSnapshot>
+  getPlatform(): Promise<WindowPlatform>
   createMacro(): Promise<MacroDocument>
   saveMacro(macro: MacroDocument): Promise<MacroDocument>
   duplicateMacro(id: string): Promise<MacroDocument>
@@ -115,7 +140,11 @@ export interface AppApi {
   stepMacro(id: string, stepId: string): Promise<void>
   sendDirectStep(step: MacroStep): Promise<void>
   clearLogs(): Promise<void>
+  setLogsEnabled(enabled: boolean): Promise<void>
+  setPreferredPortPath(path: string): Promise<void>
   copyLogs(): Promise<void>
+  copyText(text: string): Promise<void>
+  windowControl(action: WindowControlAction): Promise<void>
   onSnapshot(callback: (snapshot: AppSnapshot) => void): () => void
 }
 
@@ -123,24 +152,107 @@ export function createId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID()}`
 }
 
-export function createDefaultMacro(): MacroDocument {
+export function createRequestId(): string {
+  return `req_${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function createEmptyMacro(): MacroDocument {
   return {
     id: createId('macro'),
-    name: 'Pair Joy-Con',
-    tags: ['sample'],
+    name: 'New Macro',
+    tags: [],
+    playbackMode: 'once',
+    steps: []
+  }
+}
+
+export function defaultAppSettings(): AppSettings {
+  return {
+    logsEnabled: true,
+    preferredPortPath: undefined
+  }
+}
+
+export function createPairMacro(): MacroDocument {
+  return {
+    id: createId('macro'),
+    name: 'Pair Controller',
+    tags: [],
     playbackMode: 'once',
     steps: [
-      { id: createId('step'), type: 'press', input: 'SL' },
-      { id: createId('step'), type: 'press', input: 'SR' },
-      { id: createId('step'), type: 'wait', durationMs: 200 },
-      { id: createId('step'), type: 'release', input: 'SL' },
-      { id: createId('step'), type: 'release', input: 'SR' }
+      { id: createId('step'), type: 'press', inputs: ['L', 'R'], disabled: false },
+      { id: createId('step'), type: 'wait', durationMs: 200, disabled: false },
+      { id: createId('step'), type: 'release', inputs: ['L', 'R'], disabled: false }
     ]
   }
 }
 
+export function isBuiltInPairMacro(macro: MacroDocument): boolean {
+  const signature = macro.steps
+    .map((step) => {
+      if (step.type === 'wait') {
+        return `wait:${step.durationMs}`
+      }
+      if (step.type === 'stick') {
+        return `stick:${step.stick}:${step.x}:${step.y}`
+      }
+      if (step.type === 'jump') {
+        return `jump:${step.macroId}`
+      }
+      if (step.type === 'call') {
+        return `call:${step.macroId}`
+      }
+      if (step.type === 'press' || step.type === 'release') {
+        return `${step.type}:${formatInputChord(step.inputs)}`
+      }
+      return `${step.type}:${step.input}`
+    })
+    .join('|')
+
+  return (
+    (macro.name === 'Pair Joy-Con' &&
+      (signature === 'press:SL|press:SR|wait:200|release:SL|release:SR' ||
+        signature === 'press:SL + SR|wait:200|release:SL + SR')) ||
+    (macro.name === 'Pair Controller' &&
+      (signature === 'press:L|press:R|wait:200|release:L|release:R' ||
+        signature === 'press:L + R|wait:200|release:L + R'))
+  )
+}
+
+export function normalizeControllerInputs(inputs: readonly ControllerInput[]): ControllerInput[] {
+  const selected = new Set(inputs)
+  return INPUTS.filter((input) => selected.has(input))
+}
+
+export function formatInputChord(inputs: readonly ControllerInput[]): string {
+  return normalizeControllerInputs([...inputs]).join(' + ')
+}
+
+export function canRepeatStep(step: MacroStep): boolean {
+  return step.type !== 'wait' && step.type !== 'jump' && step.type !== 'call'
+}
+
+export function stepIterationDuration(step: MacroStep): number {
+  if (step.type === 'wait') {
+    return step.durationMs
+  }
+  if (step.type === 'tap') {
+    return TAP_HOLD_MS + TAP_POST_DELAY_MS
+  }
+  if (step.type === 'jump') {
+    return 0
+  }
+  if (step.type === 'call') {
+    return 0
+  }
+  return 100
+}
+
 export function stepDuration(step: MacroStep): number {
-  return step.type === 'wait' ? step.durationMs : 100
+  if (canRepeatStep(step) && step.repeatForMs && step.repeatForMs > 0) {
+    return step.repeatForMs
+  }
+  return stepIterationDuration(step)
 }
 
 export function cloneMacro(macro: MacroDocument): MacroDocument {
@@ -171,19 +283,36 @@ export function validateMacroStep(value: unknown): MacroStep {
 export function parseExternalCommand(rawUrl: string): ExternalCommand {
   const url = new URL(rawUrl)
   const action = url.hostname
-  if (!['run', 'toggle', 'stop', 'status'].includes(action)) {
+  if (!['run', 'toggle', 'stop', 'status', 'tap'].includes(action)) {
     throw new Error(`unsupported action: ${action}`)
   }
 
-  const macroId = url.searchParams.get('macro') ?? undefined
-  if ((action === 'run' || action === 'toggle') && !macroId) {
-    throw new Error('macro query parameter is required')
+  if (action === 'run' || action === 'toggle') {
+    return {
+      action,
+      macroId: asString(url.searchParams.get('macro'), 'macro')
+    }
   }
 
-  return {
-    action: action as ExternalCommand['action'],
-    macroId
+  if (action === 'tap') {
+    return {
+      action,
+      input: asExternalTapInput(url.searchParams.get('key'))
+    }
   }
+
+  return { action: action as 'stop' | 'status' }
+}
+
+export function buildExternalCommandUrl(command: ExternalCommand): string {
+  const url = new URL(`macroboy://${command.action}`)
+  if ('macroId' in command) {
+    url.searchParams.set('macro', command.macroId)
+  }
+  if ('input' in command) {
+    url.searchParams.set('key', command.input)
+  }
+  return url.toString()
 }
 
 export function parseFirmwareResponse(line: string): FirmwareResponse | null {
@@ -220,15 +349,28 @@ function validateStep(value: unknown): MacroStep {
 
   const id = asString(value.id, 'step.id')
   const type = asString(value.type, 'step.type')
+  const disabled = asBoolean(value.disabled ?? false, 'step.disabled')
+  const repeatForMs = asOptionalDuration(value.repeatForMs, 'step.repeatForMs')
 
   if (type === 'press' || type === 'release') {
-    return { id, type, input: asInput(value.input, 'step.input') }
+    return { id, type, inputs: asStepInputs(value), disabled, repeatForMs }
+  }
+  if (type === 'tap') {
+    return {
+      id,
+      type,
+      input: asInput(value.input, 'step.input'),
+      behavior: asTapBehavior(value.behavior ?? 'always'),
+      disabled,
+      repeatForMs
+    }
   }
   if (type === 'wait') {
     return {
       id,
       type,
-      durationMs: Math.max(0, Math.round(asNumber(value.durationMs, 'step.durationMs')))
+      durationMs: Math.max(0, Math.round(asNumber(value.durationMs, 'step.durationMs'))),
+      disabled
     }
   }
   if (type === 'stick') {
@@ -237,7 +379,17 @@ function validateStep(value: unknown): MacroStep {
       type,
       stick: asStick(value.stick, 'step.stick'),
       x: clampStick(asNumber(value.x, 'step.x')),
-      y: clampStick(asNumber(value.y, 'step.y'))
+      y: clampStick(asNumber(value.y, 'step.y')),
+      disabled,
+      repeatForMs
+    }
+  }
+  if (type === 'jump' || type === 'call') {
+    return {
+      id,
+      type,
+      macroId: asString(value.macroId, 'step.macroId'),
+      disabled
     }
   }
 
@@ -262,11 +414,32 @@ function asStringArray(value: unknown, field: string): string[] {
   return value
 }
 
+function asBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new Error(`${field} must be a boolean`)
+  }
+  return value
+}
+
+function asOptionalDuration(value: unknown, field: string): number | undefined {
+  if (value === undefined || value === null || value === '') {
+    return undefined
+  }
+  return Math.max(0, Math.round(asNumber(value, field)))
+}
+
 function asPlaybackMode(value: unknown): PlaybackMode {
   if (!PLAYBACK_MODES.includes(value as PlaybackMode)) {
     throw new Error('playbackMode must be once or loop')
   }
   return value as PlaybackMode
+}
+
+function asTapBehavior(value: unknown): TapBehavior {
+  if (!TAP_BEHAVIORS.includes(value as TapBehavior)) {
+    throw new Error('step.behavior must be always or once')
+  }
+  return value as TapBehavior
 }
 
 function asInput(value: unknown, field: string): ControllerInput {
@@ -276,11 +449,36 @@ function asInput(value: unknown, field: string): ControllerInput {
   return value as ControllerInput
 }
 
+function asStepInputs(value: Record<string, unknown>): ControllerInput[] {
+  if (Array.isArray(value.inputs)) {
+    return asInputArray(value.inputs, 'step.inputs')
+  }
+  if ('input' in value) {
+    return [asInput(value.input, 'step.input')]
+  }
+  throw new Error('step.inputs must be a non-empty array')
+}
+
+function asInputArray(value: unknown, field: string): ControllerInput[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`${field} must be a non-empty array`)
+  }
+  return normalizeControllerInputs(value.map((entry, index) => asInput(entry, `${field}[${index}]`)))
+}
+
 function asStick(value: unknown, field: string): ControllerStick {
   if (!STICKS.includes(value as ControllerStick)) {
     throw new Error(`${field} must be left or right`)
   }
   return value as ControllerStick
+}
+
+function asExternalTapInput(value: unknown): ExternalTapInput {
+  const normalized = asString(value, 'key').toUpperCase()
+  if (!EXTERNAL_TAP_INPUTS.includes(normalized as ExternalTapInput)) {
+    throw new Error(`key must be one of ${EXTERNAL_TAP_INPUTS.join(', ')}`)
+  }
+  return normalized as ExternalTapInput
 }
 
 function asNumber(value: unknown, field: string): number {
@@ -308,9 +506,7 @@ function isStatusResponse(
   return isConnectionState(value)
 }
 
-function isErrorResponse(
-  value: Record<string, any>
-): value is { type: 'error'; message: string } {
+function isErrorResponse(value: Record<string, any>): value is { type: 'error'; message: string } {
   return typeof value.message === 'string'
 }
 

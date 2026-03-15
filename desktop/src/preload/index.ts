@@ -1,9 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-import type { AppApi, AppSnapshot, MacroDocument, MacroStep } from '../shared/contracts'
+import type {
+  AppApi,
+  AppSnapshot,
+  MacroDocument,
+  MacroStep,
+  WindowControlAction
+} from '../shared/contracts'
 
 const switch2: AppApi = {
   getSnapshot: () => ipcRenderer.invoke('app:getSnapshot'),
+  getPlatform: () => ipcRenderer.invoke('app:getPlatform'),
   createMacro: () => ipcRenderer.invoke('app:createMacro'),
   saveMacro: (macro: MacroDocument) => ipcRenderer.invoke('app:saveMacro', macro),
   duplicateMacro: (id: string) => ipcRenderer.invoke('app:duplicateMacro', id),
@@ -19,7 +26,11 @@ const switch2: AppApi = {
   stepMacro: (id: string, stepId: string) => ipcRenderer.invoke('app:stepMacro', id, stepId),
   sendDirectStep: (step: MacroStep) => ipcRenderer.invoke('app:sendDirectStep', step),
   clearLogs: () => ipcRenderer.invoke('app:clearLogs'),
+  setLogsEnabled: (enabled: boolean) => ipcRenderer.invoke('app:setLogsEnabled', enabled),
+  setPreferredPortPath: (path: string) => ipcRenderer.invoke('app:setPreferredPortPath', path),
   copyLogs: () => ipcRenderer.invoke('app:copyLogs'),
+  copyText: (text: string) => ipcRenderer.invoke('app:copyText', text),
+  windowControl: (action: WindowControlAction) => ipcRenderer.invoke('app:windowControl', action),
   onSnapshot: (callback: (snapshot: AppSnapshot) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: AppSnapshot): void =>
       callback(snapshot)

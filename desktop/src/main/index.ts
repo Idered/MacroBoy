@@ -6,30 +6,43 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import {
   type AppSnapshot,
+  type AppSettings,
   type ExternalCommand,
   type LogEntry,
   type MacroDocument,
   type MacroStep,
-  createDefaultMacro,
+  type WindowControlAction,
+  type WindowPlatform,
+  createEmptyMacro,
+  createPairMacro,
   createId,
+  defaultAppSettings,
+  isBuiltInPairMacro,
   parseExternalCommand,
   validateMacroStep
 } from '../shared/contracts'
 import { MacroRunner } from './macro-runner'
 import { MacroStore } from './macro-store'
+import { SettingsStore } from './settings-store'
 import { SerialTransport } from './serial-transport'
 
 class DesktopController {
   private mainWindow?: BrowserWindow
   private server?: Server
   private readonly logs: LogEntry[] = []
-  private readonly pendingUrls: string[] = []
+  private readonly pendingUrls: PendingUrl[] = []
   private readonly macroStore = new MacroStore()
+  private readonly settingsStore = new SettingsStore()
   private readonly transport = new SerialTransport()
-  private readonly runner = new MacroRunner(this.transport)
+  private readonly runner = new MacroRunner(this.transport, (id) =>
+    this.macros.find((macro) => macro.id === id)
+  )
+  private settings: AppSettings = defaultAppSettings()
   private macros: MacroDocument[] = []
   private ports = [] as Awaited<ReturnType<SerialTransport['listPorts']>>
   private quitting = false
+  private connectToken = 0
+  private lastWindowPresentation?: WindowPresentation
 
   constructor() {
     this.transport.on('state', () => void this.broadcastSnapshot())
@@ -43,7 +56,8 @@ class DesktopController {
   }
 
   async init(): Promise<void> {
-    this.macros = await this.macroStore.loadAll()
+    this.settings = await this.settingsStore.load()
+    this.macros = (await this.macroStore.loadAll()).filter((macro) => !isBuiltInPairMacro(macro))
     this.ports = await this.transport.listPorts()
     this.registerIpc()
     this.startCommandServer()
@@ -56,6 +70,7 @@ class DesktopController {
       return
     }
 
+    const isMac = process.platform === 'darwin'
     this.mainWindow = new BrowserWindow({
       width: 1440,
       height: 960,
@@ -63,6 +78,8 @@ class DesktopController {
       minHeight: 780,
       show: false,
       autoHideMenuBar: true,
+      frame: isMac,
+      titleBarStyle: isMac ? 'hiddenInset' : undefined,
       title: 'Switch2 Desktop',
       ...(process.platform === 'linux' ? { icon } : {}),
       webPreferences: {
@@ -75,6 +92,12 @@ class DesktopController {
       this.mainWindow?.show()
     })
 
+    this.mainWindow.on('show', () => this.rememberWindowPresentation())
+    this.mainWindow.on('hide', () => this.rememberWindowPresentation())
+    this.mainWindow.on('focus', () => this.rememberWindowPresentation())
+    this.mainWindow.on('blur', () => this.rememberWindowPresentation())
+    this.mainWindow.on('minimize', () => this.rememberWindowPresentation())
+    this.mainWindow.on('restore', () => this.rememberWindowPresentation())
     this.mainWindow.on('close', (event) => {
       if (this.quitting) {
         return
@@ -97,6 +120,7 @@ class DesktopController {
     } else {
       void this.mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
     }
+    this.rememberWindowPresentation()
   }
 
   async shutdown(): Promise<void> {
@@ -113,8 +137,8 @@ class DesktopController {
     })
   }
 
-  enqueueUrl(url: string): void {
-    this.pendingUrls.push(url)
+  enqueueUrl(url: string, presentation = this.captureWindowPresentation()): void {
+    this.pendingUrls.push({ url, presentation })
     if (app.isReady()) {
       void this.flushPendingUrls()
     }
@@ -122,12 +146,12 @@ class DesktopController {
 
   async flushPendingUrls(): Promise<void> {
     while (this.pendingUrls.length > 0) {
-      const nextUrl = this.pendingUrls.shift()
-      if (!nextUrl) {
+      const next = this.pendingUrls.shift()
+      if (!next) {
         continue
       }
       try {
-        await this.dispatchExternalCommand(parseExternalCommand(nextUrl))
+        await this.dispatchExternalCommand(parseExternalCommand(next.url))
       } catch (error) {
         this.pushLog({
           id: createId('log'),
@@ -136,6 +160,8 @@ class DesktopController {
           source: 'command',
           message: error instanceof Error ? error.message : 'Invalid external command'
         })
+      } finally {
+        this.restoreWindowPresentation(next.presentation)
       }
     }
   }
@@ -147,16 +173,17 @@ class DesktopController {
       ports: [...this.ports],
       transport: this.transport.getSnapshot(),
       runner: this.runner.getSnapshot(),
+      settings: { ...this.settings },
       logs: [...this.logs]
     }
   }
 
+  getPlatform(): WindowPlatform {
+    return process.platform as WindowPlatform
+  }
+
   async createMacro(): Promise<MacroDocument> {
-    const macro = createDefaultMacro()
-    macro.id = createId('macro')
-    macro.name = 'New Macro'
-    macro.steps = []
-    return this.saveMacro(macro)
+    return this.saveMacro(createEmptyMacro())
   }
 
   async saveMacro(macro: MacroDocument): Promise<MacroDocument> {
@@ -194,12 +221,16 @@ class DesktopController {
   }
 
   async connectPort(portPath: string): Promise<void> {
+    this.connectToken += 1
+    const connectToken = this.connectToken
     await this.transport.connect(portPath)
     this.ports = await this.transport.listPorts()
     await this.broadcastSnapshot()
+    void this.runPairMacroWhenConnected(connectToken)
   }
 
   async disconnectPort(): Promise<void> {
+    this.connectToken += 1
     await this.runner.stop()
     await this.transport.disconnect()
     await this.broadcastSnapshot()
@@ -235,8 +266,49 @@ class DesktopController {
     await this.broadcastSnapshot()
   }
 
+  async setLogsEnabled(enabled: boolean): Promise<void> {
+    this.settings = await this.settingsStore.save({ ...this.settings, logsEnabled: enabled })
+    if (!enabled) {
+      this.logs.length = 0
+    }
+    await this.broadcastSnapshot()
+  }
+
+  async setPreferredPortPath(path: string): Promise<void> {
+    this.settings = await this.settingsStore.save({
+      ...this.settings,
+      preferredPortPath: path.trim() === '' ? undefined : path
+    })
+    await this.broadcastSnapshot()
+  }
+
   async copyLogs(): Promise<void> {
     clipboard.writeText(formatLogs(this.logs))
+  }
+
+  async copyText(text: string): Promise<void> {
+    clipboard.writeText(text)
+  }
+
+  windowControl(action: WindowControlAction): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      return
+    }
+
+    switch (action) {
+      case 'minimize':
+        this.mainWindow.minimize()
+        return
+      case 'toggleMaximize':
+        if (this.mainWindow.isMaximized()) {
+          this.mainWindow.unmaximize()
+        } else {
+          this.mainWindow.maximize()
+        }
+        return
+      case 'close':
+        this.mainWindow.close()
+    }
   }
 
   async dispatchExternalCommand(command: ExternalCommand): Promise<unknown> {
@@ -245,26 +317,36 @@ class DesktopController {
       at: new Date().toISOString(),
       level: 'info',
       source: 'command',
-      message: `Received ${command.action}${command.macroId ? `:${command.macroId}` : ''}`
+      message: `Received ${formatExternalCommand(command)}`
     })
 
     switch (command.action) {
       case 'run':
-        await this.runMacro(this.requireValue(command.macroId, 'macro is required'))
+        await this.runMacro(command.macroId)
         return { ok: true }
       case 'toggle':
-        await this.toggleMacro(this.requireValue(command.macroId, 'macro is required'))
+        await this.toggleMacro(command.macroId)
         return { ok: true }
       case 'stop':
         await this.stopMacro()
         return { ok: true }
       case 'status':
         return this.getSnapshot()
+      case 'tap':
+        await this.sendDirectStep({
+          id: createId('step'),
+          type: 'tap',
+          input: command.input,
+          behavior: 'always',
+          disabled: false
+        })
+        return { ok: true }
     }
   }
 
   private registerIpc(): void {
     ipcMain.handle('app:getSnapshot', () => this.getSnapshot())
+    ipcMain.handle('app:getPlatform', () => this.getPlatform())
     ipcMain.handle('app:createMacro', () => this.createMacro())
     ipcMain.handle('app:saveMacro', (_event, macro: MacroDocument) => this.saveMacro(macro))
     ipcMain.handle('app:duplicateMacro', (_event, id: string) => this.duplicateMacro(id))
@@ -284,7 +366,15 @@ class DesktopController {
       this.sendDirectStep(validateMacroStep(step))
     )
     ipcMain.handle('app:clearLogs', () => this.clearLogs())
+    ipcMain.handle('app:setLogsEnabled', (_event, enabled: boolean) => this.setLogsEnabled(enabled))
+    ipcMain.handle('app:setPreferredPortPath', (_event, path: string) =>
+      this.setPreferredPortPath(path)
+    )
     ipcMain.handle('app:copyLogs', () => this.copyLogs())
+    ipcMain.handle('app:copyText', (_event, text: string) => this.copyText(text))
+    ipcMain.handle('app:windowControl', (_event, action: WindowControlAction) =>
+      this.windowControl(action)
+    )
   }
 
   private startCommandServer(): void {
@@ -334,6 +424,14 @@ class DesktopController {
     }
     if (request.method === 'POST' && url.pathname === '/stop') {
       await this.dispatchExternalCommand({ action: 'stop' })
+      this.respondJson(response, 200, { ok: true })
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/tap') {
+      const key = this.requireValue(body.key ?? body.input, 'key is required')
+      await this.dispatchExternalCommand(
+        parseExternalCommand(`macroboy://tap?key=${encodeURIComponent(key)}`)
+      )
       this.respondJson(response, 200, { ok: true })
       return
     }
@@ -389,6 +487,9 @@ class DesktopController {
   }
 
   private pushLog(entry: LogEntry): void {
+    if (!this.settings.logsEnabled) {
+      return
+    }
     this.logs.unshift(entry)
     this.logs.splice(200)
     void this.broadcastSnapshot()
@@ -400,6 +501,122 @@ class DesktopController {
     }
     this.mainWindow.webContents.send('app:snapshot', await this.getSnapshot())
   }
+
+  private async runPairMacroWhenConnected(connectToken: number): Promise<void> {
+    try {
+      this.pushLog({
+        id: createId('log'),
+        at: new Date().toISOString(),
+        level: 'info',
+        source: 'app',
+        message: 'Waiting for Switch connection before auto-pair'
+      })
+      await this.transport.waitForState((state) => state.connected, 30000)
+      if (connectToken !== this.connectToken) {
+        return
+      }
+      this.pushLog({
+        id: createId('log'),
+        at: new Date().toISOString(),
+        level: 'info',
+        source: 'app',
+        message: 'Switch connected, waiting 1000ms before auto-pair'
+      })
+      await delay(1000)
+      const state = this.transport.getSnapshot()
+      if (
+        connectToken !== this.connectToken ||
+        !state.portOpen ||
+        !state.connected ||
+        state.paired
+      ) {
+        return
+      }
+      this.pushLog({
+        id: createId('log'),
+        at: new Date().toISOString(),
+        level: 'info',
+        source: 'app',
+        message: 'Running auto-pair sequence'
+      })
+      await this.runner.run(createPairMacro())
+      await this.broadcastSnapshot()
+    } catch (error) {
+      if (connectToken !== this.connectToken) {
+        return
+      }
+      this.pushLog({
+        id: createId('log'),
+        at: new Date().toISOString(),
+        level: 'error',
+        source: 'app',
+        message: error instanceof Error ? error.message : 'Auto-pair failed'
+      })
+    }
+  }
+
+  private captureWindowPresentation(): WindowPresentation | undefined {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      return this.lastWindowPresentation
+    }
+    return {
+      visible: this.mainWindow.isVisible(),
+      focused: this.mainWindow.isFocused(),
+      minimized: this.mainWindow.isMinimized()
+    }
+  }
+
+  private rememberWindowPresentation(): void {
+    const presentation = this.captureWindowPresentation()
+    if (presentation) {
+      this.lastWindowPresentation = presentation
+    }
+  }
+
+  private restoreWindowPresentation(presentation?: WindowPresentation): void {
+    if (!presentation || !this.mainWindow || this.mainWindow.isDestroyed()) {
+      return
+    }
+
+    if (!presentation.visible) {
+      if (process.platform === 'darwin') {
+        app.hide()
+      } else {
+        this.mainWindow.hide()
+      }
+      return
+    }
+
+    if (presentation.minimized) {
+      this.mainWindow.minimize()
+      return
+    }
+
+    if (!this.mainWindow.isVisible()) {
+      if (typeof this.mainWindow.showInactive === 'function' && !presentation.focused) {
+        this.mainWindow.showInactive()
+      } else {
+        this.mainWindow.show()
+      }
+    }
+
+    if (presentation.focused) {
+      this.mainWindow.focus()
+    } else if (this.mainWindow.isFocused()) {
+      this.mainWindow.blur()
+    }
+  }
+}
+
+type PendingUrl = {
+  url: string
+  presentation?: WindowPresentation
+}
+
+type WindowPresentation = {
+  visible: boolean
+  focused: boolean
+  minimized: boolean
 }
 
 function formatLogs(logs: LogEntry[]): string {
@@ -411,7 +628,26 @@ function formatLogs(logs: LogEntry[]): string {
     )
     .join('\n\n')
 
-  return ordered.length > 0 ? `Switch2 logs (${ordered.length} entries)\n\n${body}` : 'Switch2 logs (0 entries)'
+  return ordered.length > 0
+    ? `Switch2 logs (${ordered.length} entries)\n\n${body}`
+    : 'Switch2 logs (0 entries)'
+}
+
+function formatExternalCommand(command: ExternalCommand): string {
+  switch (command.action) {
+    case 'run':
+    case 'toggle':
+      return `${command.action}:${command.macroId}`
+    case 'tap':
+      return `tap:${command.input}`
+    case 'stop':
+    case 'status':
+      return command.action
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 const controller = new DesktopController()
@@ -421,11 +657,12 @@ if (!gotLock) {
   app.quit()
 } else {
   app.on('second-instance', (_event, commandLine) => {
-    const protocolUrl = commandLine.find((arg) => arg.startsWith('switch2://'))
-    controller.createWindow()
+    const protocolUrl = commandLine.find((arg) => arg.startsWith('macroboy://'))
     if (protocolUrl) {
       controller.enqueueUrl(protocolUrl)
+      return
     }
+    controller.createWindow()
   })
 }
 
@@ -441,9 +678,9 @@ app.whenReady().then(async () => {
   })
 
   if (process.defaultApp && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('switch2', process.execPath, [resolve(process.argv[1])])
+    app.setAsDefaultProtocolClient('macroboy', process.execPath, [resolve(process.argv[1])])
   } else {
-    app.setAsDefaultProtocolClient('switch2')
+    app.setAsDefaultProtocolClient('macroboy')
   }
 
   await controller.init()

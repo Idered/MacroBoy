@@ -100,6 +100,17 @@ void set_button_state(switch_button_t *buttons, controller_input_t input, bool p
     }
 }
 
+void apply_button_command(controller_state_t *state, const controller_state_command_t *command, bool pressed)
+{
+    if (command->input_count > 0) {
+        for (size_t index = 0; index < command->input_count; ++index) {
+            set_button_state(&state->buttons, command->inputs[index], pressed);
+        }
+        return;
+    }
+    set_button_state(&state->buttons, command->input, pressed);
+}
+
 void set_press_release_pair(
     compat_command_sequence_t *sequence,
     controller_input_t first,
@@ -320,10 +331,12 @@ void controller_state_apply(controller_state_t *state, const controller_state_co
 {
     switch (command->kind) {
     case controller_command_kind_t::press:
-        set_button_state(&state->buttons, command->input, true);
+        apply_button_command(state, command, true);
         break;
     case controller_command_kind_t::release:
-        set_button_state(&state->buttons, command->input, false);
+        apply_button_command(state, command, false);
+        break;
+    case controller_command_kind_t::tap:
         break;
     case controller_command_kind_t::set_stick:
         if (command->stick == controller_stick_id_t::left) {

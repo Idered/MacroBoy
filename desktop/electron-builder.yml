@@ -3,9 +3,9 @@ productName: Switch2 Desktop
 directories:
   buildResources: build
 protocols:
-  - name: Switch2 Macro Commands
+  - name: MacroBoy Commands
     schemes:
-      - switch2
+      - macroboy
 files:
   - '!**/.vscode/*'
   - '!src/*'

@@ -9,6 +9,7 @@
 enum class controller_command_kind_t : uint8_t {
     press,
     release,
+    tap,
     set_stick,
     reset_state,
 };
@@ -40,6 +41,8 @@ enum class controller_stick_id_t : uint8_t {
     right,
 };
 
+static constexpr size_t controller_command_max_inputs = 18;
+
 typedef struct {
     switch_button_t buttons;
     switch_stick_t left_stick;
@@ -47,11 +50,13 @@ typedef struct {
 } controller_state_t;
 
 typedef struct {
-    controller_command_kind_t kind;
-    controller_input_t input;
-    controller_stick_id_t stick;
-    float x;
-    float y;
+    controller_command_kind_t kind = controller_command_kind_t::reset_state;
+    controller_input_t input = controller_input_t::none;
+    controller_input_t inputs[controller_command_max_inputs] = {};
+    size_t input_count = 0;
+    controller_stick_id_t stick = controller_stick_id_t::left;
+    float x = 0.0f;
+    float y = 0.0f;
 } controller_state_command_t;
 
 typedef struct {

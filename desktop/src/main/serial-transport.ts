@@ -9,6 +9,7 @@ import {
   type LogEntry,
   type TransportState,
   createId,
+  createRequestId,
   parseFirmwareResponse
 } from '../shared/contracts'
 
@@ -21,6 +22,7 @@ type TransportEvents = {
 export class SerialTransport extends EventEmitter<TransportEvents> {
   private port?: SerialPort
   private buffer = ''
+  private firmwareReady = false
   private manuallyDisconnecting = false
   private state: TransportState = {
     connected: false,
@@ -55,15 +57,15 @@ export class SerialTransport extends EventEmitter<TransportEvents> {
     })
 
     this.buffer = ''
+    this.firmwareReady = false
     this.manuallyDisconnecting = false
     this.port = port
     this.state = { connected: false, paired: false, portOpen: true, portPath: path }
     this.emitState()
     this.emitLog('info', 'serial', `Connected to ${path}`)
 
-    await this.send({ type: 'hello', requestId: createId('req') })
-    await this.send({ type: 'status', requestId: createId('req') })
-    await this.send({ type: 'resetState', requestId: createId('req') })
+    await this.waitForReady(5000)
+    await this.send({ type: 'resetState', requestId: createRequestId() })
   }
 
   async disconnect(): Promise<void> {
@@ -75,6 +77,7 @@ export class SerialTransport extends EventEmitter<TransportEvents> {
     const port = this.port
     this.port = undefined
     this.buffer = ''
+    this.firmwareReady = false
 
     await new Promise<void>((resolve) => {
       port.close(() => resolve())
@@ -102,6 +105,57 @@ export class SerialTransport extends EventEmitter<TransportEvents> {
     this.emitLog('info', 'serial', `→ ${payload.trim()}`)
   }
 
+  async waitForState(
+    predicate: (state: TransportState) => boolean,
+    timeoutMs: number
+  ): Promise<TransportState> {
+    if (predicate(this.state)) {
+      return this.getSnapshot()
+    }
+
+    return await new Promise<TransportState>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.off('state', onState)
+        reject(new Error('Timed out waiting for device state'))
+      }, timeoutMs)
+
+      const onState = (state: TransportState) => {
+        if (!predicate(state)) {
+          return
+        }
+        clearTimeout(timeout)
+        this.off('state', onState)
+        resolve({ ...state })
+      }
+
+      this.on('state', onState)
+    })
+  }
+
+  private async waitForReady(timeoutMs: number): Promise<void> {
+    if (this.firmwareReady) {
+      return
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.off('response', onResponse)
+        reject(new Error('Timed out waiting for firmware ready'))
+      }, timeoutMs)
+
+      const onResponse = (response: FirmwareResponse) => {
+        if (response.type !== 'ready') {
+          return
+        }
+        clearTimeout(timeout)
+        this.off('response', onResponse)
+        resolve()
+      }
+
+      this.on('response', onResponse)
+    })
+  }
+
   private handleChunk(chunk: string): void {
     this.buffer += chunk
     const lines = this.buffer.split(/\r?\n/)
@@ -124,6 +178,7 @@ export class SerialTransport extends EventEmitter<TransportEvents> {
   private handleClose(path: string): void {
     const wasManual = this.manuallyDisconnecting
     this.manuallyDisconnecting = false
+    this.firmwareReady = false
     this.state = { connected: false, paired: false, portOpen: false }
     this.emitState()
     if (!wasManual) {
@@ -132,6 +187,10 @@ export class SerialTransport extends EventEmitter<TransportEvents> {
   }
 
   private updateFromResponse(response: FirmwareResponse): void {
+    if (response.type === 'ready') {
+      this.firmwareReady = true
+    }
+
     if (response.type === 'ready' || response.type === 'status' || response.type === 'event') {
       this.state = {
         ...this.state,

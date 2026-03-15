@@ -6,7 +6,6 @@ import { app, dialog } from 'electron'
 import {
   type MacroDocument,
   cloneMacro,
-  createDefaultMacro,
   createId,
   validateMacroDocument
 } from '../shared/contracts'
@@ -25,12 +24,6 @@ export class MacroStore {
       }
       const content = await readFile(join(this.macroDir, entry.name), 'utf8')
       macros.push(validateMacroDocument(JSON.parse(content)))
-    }
-
-    if (macros.length === 0) {
-      const sample = createDefaultMacro()
-      await this.save(sample)
-      return [sample]
     }
 
     return macros.sort((left, right) => left.name.localeCompare(right.name))

@@ -53,14 +53,52 @@ bool extract_type(const cJSON *root, serial_message_t *message, const char **typ
     return true;
 }
 
-bool extract_input(const cJSON *root, serial_message_t *message)
+bool set_input(controller_state_command_t *command, size_t index, const char *name)
 {
+    if (index >= controller_command_max_inputs) {
+        return false;
+    }
+    if (!controller_input_from_name(name, &command->inputs[index])) {
+        return false;
+    }
+    command->input = command->inputs[0];
+    command->input_count = index + 1;
+    return true;
+}
+
+bool extract_inputs(const cJSON *root, serial_message_t *message)
+{
+    const cJSON *inputs = cJSON_GetObjectItemCaseSensitive(root, "inputs");
+    if (cJSON_IsArray(inputs)) {
+        const int count = cJSON_GetArraySize(inputs);
+        if (count <= 0) {
+            copy_string(message->error, sizeof(message->error), "inputs must be a non-empty array");
+            return false;
+        }
+        if (count > static_cast<int>(controller_command_max_inputs)) {
+            copy_string(message->error, sizeof(message->error), "too many inputs");
+            return false;
+        }
+        for (int index = 0; index < count; ++index) {
+            const cJSON *input = cJSON_GetArrayItem(inputs, index);
+            if (!cJSON_IsString(input) || input->valuestring == nullptr) {
+                copy_string(message->error, sizeof(message->error), "inputs must contain only strings");
+                return false;
+            }
+            if (!set_input(&message->command, static_cast<size_t>(index), input->valuestring)) {
+                copy_string(message->error, sizeof(message->error), "unknown input");
+                return false;
+            }
+        }
+        return true;
+    }
+
     const cJSON *input = cJSON_GetObjectItemCaseSensitive(root, "input");
     if (!cJSON_IsString(input) || input->valuestring == nullptr) {
         copy_string(message->error, sizeof(message->error), "input is required");
         return false;
     }
-    if (!controller_input_from_name(input->valuestring, &message->command.input)) {
+    if (!set_input(&message->command, 0, input->valuestring)) {
         copy_string(message->error, sizeof(message->error), "unknown input");
         return false;
     }
@@ -105,6 +143,8 @@ serial_message_t serial_parse_line(const char *line)
         .command = {
             .kind = controller_command_kind_t::reset_state,
             .input = controller_input_t::none,
+            .inputs = {},
+            .input_count = 0,
             .stick = controller_stick_id_t::left,
             .x = 0.0f,
             .y = 0.0f,
@@ -149,13 +189,19 @@ serial_message_t serial_parse_line(const char *line)
     } else if (strcmp(type, "press") == 0) {
         message.kind = serial_message_kind_t::state_command;
         message.command.kind = controller_command_kind_t::press;
-        if (!extract_input(root, &message)) {
+        if (!extract_inputs(root, &message)) {
             message.kind = serial_message_kind_t::invalid;
         }
     } else if (strcmp(type, "release") == 0) {
         message.kind = serial_message_kind_t::state_command;
         message.command.kind = controller_command_kind_t::release;
-        if (!extract_input(root, &message)) {
+        if (!extract_inputs(root, &message)) {
+            message.kind = serial_message_kind_t::invalid;
+        }
+    } else if (strcmp(type, "tap") == 0) {
+        message.kind = serial_message_kind_t::state_command;
+        message.command.kind = controller_command_kind_t::tap;
+        if (!extract_inputs(root, &message)) {
             message.kind = serial_message_kind_t::invalid;
         }
     } else if (strcmp(type, "setStick") == 0) {

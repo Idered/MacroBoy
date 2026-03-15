@@ -17,6 +17,8 @@
 #define STATE_QUEUE_DEPTH 32
 #define SERIAL_COMMAND_MAX_LEN 512
 #define HID_CONNECT_DELAY_MS 100
+#define TAP_HOLD_MS 30
+#define TAP_POST_DELAY_MS 30
 
 static const char *TAG = "switch2";
 static const char *BT_DEVICE_NAME = "Pro Controller";
@@ -150,6 +152,20 @@ static void controller_task(void *arg)
 
     while (true) {
         if (xQueueReceive(s_state_queue, &command, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        if (command.kind == controller_command_kind_t::tap) {
+            controller_state_command_t press = command;
+            press.kind = controller_command_kind_t::press;
+            controller_state_apply(&s_controller_state, &press);
+            send_current_state();
+            vTaskDelay(pdMS_TO_TICKS(TAP_HOLD_MS));
+
+            controller_state_command_t release = command;
+            release.kind = controller_command_kind_t::release;
+            controller_state_apply(&s_controller_state, &release);
+            send_current_state();
+            vTaskDelay(pdMS_TO_TICKS(TAP_POST_DELAY_MS));
             continue;
         }
         controller_state_apply(&s_controller_state, &command);
