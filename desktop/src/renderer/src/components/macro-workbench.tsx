@@ -236,7 +236,7 @@ function WorkspaceBar(props: {
               }
             }}
           >
-            <SelectTrigger size="sm" className="min-w-0 flex-1">
+            <SelectTrigger size="sm" className="min-w-56 flex-1">
               <div className="flex min-w-0 items-center gap-2">
                 <span
                   className={cn('size-2 rounded-full', transportDotTone(snapshot.transport))}

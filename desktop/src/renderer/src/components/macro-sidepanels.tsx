@@ -34,6 +34,14 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader
+} from '@/components/ui/sidebar'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 
@@ -84,20 +92,22 @@ export function InspectorPanel(props: {
   }
 
   return (
-    <Card className="h-full min-h-0 gap-0 rounded-none border-0 bg-transparent py-0 shadow-none ring-0">
-      <CardHeader className="border-b border-border py-3">
+    <Sidebar className="border-l border-sidebar-border">
+      <SidebarHeader>
         <h2>Macro</h2>
-      </CardHeader>
-      <CardContent className="min-h-0 flex-1">
-        <ScrollArea className="h-full pr-4 -mr-4">
-          <div className="flex flex-col gap-5 py-5">
-            {!selectedMacro ? (
-              <div className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+      </SidebarHeader>
+      <SidebarContent>
+        <ScrollArea className="min-h-0 flex-1">
+          {!selectedMacro ? (
+            <div className="p-4">
+              <div className="rounded-xl border border-dashed border-sidebar-border p-4 text-sm text-sidebar-foreground/70">
                 Select a macro to edit its metadata and steps.
               </div>
-            ) : (
-              <>
-                <section className="flex flex-col gap-4 px-3">
+            </div>
+          ) : (
+            <>
+              <SidebarGroup>
+                <SidebarGroupContent>
                   <Field label="Name">
                     <Input
                       ref={nameInputRef}
@@ -168,13 +178,15 @@ export function InspectorPanel(props: {
                       </InputGroupAddon>
                     </InputGroup>
                   </Field>
-                </section>
-                <CardHeader className="border-y border-border rounded-none py-3">
+                </SidebarGroupContent>
+              </SidebarGroup>
+              <SidebarGroup>
+                <SidebarGroupLabel>
                   <h2>Step</h2>
-                </CardHeader>
-                <section className="mt-1 flex flex-col gap-4 px-3">
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
                   {!selectedStep ? (
-                    <div className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+                    <div className="rounded-xl border border-dashed border-sidebar-border p-4 text-sm text-sidebar-foreground/70">
                       Select a step to edit its payload.
                     </div>
                   ) : (
@@ -185,13 +197,13 @@ export function InspectorPanel(props: {
                       onUpdateStep={onUpdateStep}
                     />
                   )}
-                </section>
-              </>
-            )}
-          </div>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </>
+          )}
         </ScrollArea>
-      </CardContent>
-    </Card>
+      </SidebarContent>
+    </Sidebar>
   )
 }
 
