@@ -15,7 +15,6 @@ import {
 import { ChevronDown, ChevronUp, Copy, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   InputGroup,
@@ -66,7 +65,11 @@ export function InspectorPanel(props: {
   }, [selectedMacro?.id, selectedMacro?.name])
 
   useEffect(() => {
-    if (!selectedMacro || nameFocusToken === 0 || nameFocusToken === lastNameFocusTokenRef.current) {
+    if (
+      !selectedMacro ||
+      nameFocusToken === 0 ||
+      nameFocusToken === lastNameFocusTokenRef.current
+    ) {
       return
     }
     lastNameFocusTokenRef.current = nameFocusToken
@@ -226,8 +229,8 @@ export function RunLog(props: {
       }}
       className="h-full min-h-0"
     >
-      <Card className="h-full min-h-0 gap-0 rounded-none border-0 bg-transparent py-0 shadow-none ring-0">
-        <CardHeader className={cn('gap-0 border-b border-border py-2', collapsed && 'pb-3')}>
+      <div className="flex h-full min-h-0 flex-col bg-sidebar">
+        <div className={cn('border-y border-border bg-sidebar px-3 py-2', collapsed && 'pb-3')}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-col">
               <h2>
@@ -276,37 +279,35 @@ export function RunLog(props: {
               </Button>
             </div>
           </div>
-        </CardHeader>
+        </div>
         <CollapsibleContent className="min-h-0 flex-1 data-[state=closed]:hidden">
-          <CardContent className="min-h-0 flex-1 px-0 py-0">
-            <ScrollArea className="h-full">
-              <div className="flex flex-col">
-                {logs.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={cn(
-                      'flex items-center gap-3 border-b px-3 py-2 last:border-b-0',
-                      entry.level === 'error'
-                        ? 'border-destructive/20 bg-destructive/5'
-                        : 'border-border/70'
-                    )}
-                  >
-                    <div className="shrink-0">
-                      <Badge variant={entry.level === 'error' ? 'destructive' : 'outline'}>
-                        {entry.source}
-                      </Badge>
-                    </div>
-                    <p className="min-w-0 flex-1 text-sm leading-5">{entry.message}</p>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {new Date(entry.at).toLocaleTimeString()}
-                    </span>
+          <ScrollArea className="h-full">
+            <div className="flex flex-col">
+              {logs.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={cn(
+                    'flex items-center gap-3 border-b px-3 py-2 last:border-b-0',
+                    entry.level === 'error'
+                      ? 'border-destructive/20 bg-destructive/5'
+                      : 'border-border/70'
+                  )}
+                >
+                  <div className="shrink-0">
+                    <Badge variant={entry.level === 'error' ? 'destructive' : 'outline'}>
+                      {entry.source}
+                    </Badge>
                   </div>
-                ))}
-              </div>
-            </ScrollArea>
-          </CardContent>
+                  <p className="min-w-0 flex-1 text-sm leading-5">{entry.message}</p>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {new Date(entry.at).toLocaleTimeString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </ScrollArea>
         </CollapsibleContent>
-      </Card>
+      </div>
     </Collapsible>
   )
 }
@@ -497,7 +498,7 @@ function StepInspector(props: {
                   step.type === 'stick'
                     ? { ...step, stick: value as (typeof STICKS)[number] }
                     : step
-                  )
+                )
               }
             >
               <SelectTrigger className="w-full">

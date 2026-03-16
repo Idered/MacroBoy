@@ -5,23 +5,23 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(0.98 0.005 250);
-  --foreground: oklch(0.15 0.01 250);
-  --card: oklch(0.99 0.003 250);
-  --card-foreground: oklch(0.15 0.01 250);
-  --popover: oklch(0.99 0.003 250);
-  --popover-foreground: oklch(0.15 0.01 250);
+  --background: oklch(0.98 0 0);
+  --foreground: oklch(0.15 0 0);
+  --card: oklch(0.99 0 0);
+  --card-foreground: oklch(0.15 0 0);
+  --popover: oklch(0.99 0 0);
+  --popover-foreground: oklch(0.15 0 0);
   --primary: oklch(0.55 0.22 250);
   --primary-foreground: oklch(0.98 0.005 250);
-  --secondary: oklch(0.94 0.01 250);
-  --secondary-foreground: oklch(0.25 0.02 250);
-  --muted: oklch(0.95 0.008 250);
-  --muted-foreground: oklch(0.50 0.015 250);
+  --secondary: oklch(0.94 0 0);
+  --secondary-foreground: oklch(0.25 0 0);
+  --muted: oklch(0.95 0 0);
+  --muted-foreground: oklch(0.50 0 0);
   --accent: oklch(84.469% 0.14359 182.593);
   --accent-foreground: oklch(0.15 0.01 250);
   --destructive: oklch(0.60 0.25 25);
-  --border: oklch(0.90 0.008 250);
-  --input: oklch(0.90 0.008 250);
+  --border: oklch(0.90 0 0);
+  --input: oklch(0.90 0 0);
   --ring: oklch(0.55 0.22 250);
   --chart-1: oklch(0.60 0.22 25);
   --chart-2: oklch(0.55 0.22 250);
@@ -40,23 +40,23 @@
 }
 
 .dark {
-  --background: oklch(0.08 0.005 250);
-  --foreground: oklch(0.92 0.005 250);
-  --card: oklch(0.12 0.008 250);
-  --card-foreground: oklch(0.92 0.005 250);
-  --popover: oklch(0.12 0.008 250);
-  --popover-foreground: oklch(0.92 0.005 250);
+  --background: oklch(0.08 0 0);
+  --foreground: oklch(0.92 0 0);
+  --card: oklch(0.12 0 0);
+  --card-foreground: oklch(0.92 0 0);
+  --popover: oklch(0.12 0 0);
+  --popover-foreground: oklch(0.92 0 0);
   --primary: oklch(0.65 0.22 250);
   --primary-foreground: oklch(0.08 0.005 250);
-  --secondary: oklch(0.18 0.01 250);
-  --secondary-foreground: oklch(0.88 0.005 250);
-  --muted: oklch(0.18 0.01 250);
-  --muted-foreground: oklch(0.55 0.01 250);
+  --secondary: oklch(0.18 0 0);
+  --secondary-foreground: oklch(0.88 0 0);
+  --muted: oklch(0.18 0 0);
+  --muted-foreground: oklch(0.55 0 0);
   --accent: oklch(0.65 0.20 25);
   --accent-foreground: oklch(0.08 0.005 250);
   --destructive: oklch(0.65 0.25 25);
-  --border: oklch(0.22 0.008 250);
-  --input: oklch(0.22 0.008 250);
+  --border: oklch(0.22 0 0);
+  --input: oklch(0.22 0 0);
   --ring: oklch(0.65 0.22 250);
   --chart-1: oklch(0.65 0.22 25);
   --chart-2: oklch(0.65 0.22 250);
